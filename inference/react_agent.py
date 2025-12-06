@@ -57,9 +57,14 @@ class MultiTurnReactAgent(FnCallAgent):
         return "<think>" in content and "</think>" in content
     
     def call_server(self, msgs, planning_port, max_tries=10):
-        
-        openai_api_key = "EMPTY"
-        openai_api_base = f"http://127.0.0.1:{planning_port}/v1"
+
+        # Use environment variable for remote LLM endpoint, fallback to local
+        openai_api_key = os.getenv("LLM_API_KEY", "EMPTY")
+        openai_api_base = os.getenv("LLM_API_BASE", f"http://127.0.0.1:{planning_port}/v1")
+
+        # Override model name if set in environment
+        if os.getenv("LLM_MODEL_NAME"):
+            self.model = os.getenv("LLM_MODEL_NAME")
 
         client = OpenAI(
             api_key=openai_api_key,
