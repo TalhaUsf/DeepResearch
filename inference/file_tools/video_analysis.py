@@ -85,13 +85,14 @@ class VideoAnalysis(BaseTool):
     def _init_config(self, cfg: Dict) -> Dict:
         """Initialize configuration with sensible defaults"""
         return {
-            'api_key': os.getenv('DASHSCOPE_API_KEY', ''),
+            'api_key': os.getenv('DASHSCOPE_API_KEY', 'EMPTY'),  # vLLM doesn't require auth
             'api_base': cfg.get('api_base') or os.getenv('DASHSCOPE_API_BASE', ''),
-            'video_model': cfg.get('video_model') or os.getenv('VIDEO_MODEL_NAME', 'qwen-omni-turbo'),
-            'analysis_model': cfg.get('analysis_model') or os.getenv('VIDEO_ANALYSIS_MODEL_NAME', 'qwen-plus-latest'),
-            'timeout': min(cfg.get('timeout', 30), 300),  # Cap at 300 seconds
-            'max_frames': min(cfg.get('max_frames', 20), 50),  # Cap at 50 frames
-            'max_file_size': MAX_FILE_SIZE
+            'video_model': cfg.get('video_model') or os.getenv('VIDEO_MODEL_NAME', 'OpenGVLab/InternVL3-38B'),
+            'analysis_model': cfg.get('analysis_model') or os.getenv('VIDEO_ANALYSIS_MODEL_NAME', 'OpenGVLab/InternVL3-38B'),
+            'timeout': min(cfg.get('timeout', 120), 300),  # Cap at 300 seconds
+            'max_frames': min(cfg.get('max_frames', 8), 20),  # Reduced for local models
+            'max_file_size': MAX_FILE_SIZE,
+            'skip_audio_transcription': os.getenv('SKIP_AUDIO_TRANSCRIPTION', 'true').lower() == 'true'  # Vision models may not support audio
         }
 
     def _init_http_client(self) -> requests.Session:
@@ -418,6 +419,11 @@ class VideoAnalysis(BaseTool):
 
     def _transcribe_audio(self, audio_path: Path) -> str:
         """Transcribe audio to text"""
+        # Skip audio transcription if configured (vision-only models don't support audio)
+        if self.config.get('skip_audio_transcription', False):
+            logger.info("Audio transcription skipped (vision-only model)")
+            return "[Audio transcription not available - using vision-only model]"
+
         logger.info(f"Starting transcription: {audio_path}")
         start_time = time.time()
 
@@ -455,7 +461,7 @@ class VideoAnalysis(BaseTool):
 
         except Exception as e:
             logger.error(f"Transcription failed: {str(e)}")
-            return ""
+            return "[Audio transcription failed]"
 
     def _extract_keyframes(self, video_path: Path, num_frames: int) -> List[str]:
         """Extract key frames intelligently"""
@@ -594,7 +600,7 @@ class VideoAnalysis(BaseTool):
             return "Analysis generation failed"
 
     def _build_analysis_messages(self, prompt: str, transcript: str, frames: List[str], is_audio: bool) -> List[Dict]:
-        """Build prompt messages for analysis"""
+        """Build prompt messages for analysis (OpenAI-compatible format)"""
         system_prompt = (
             f"You are a professional {'audio' if is_audio else 'video'} analysis expert. "
             "Your task is to analyze the provided content by:\n"
@@ -603,17 +609,25 @@ class VideoAnalysis(BaseTool):
             "3. Providing expert answers to the user's question"
         )
 
-        content = [
-            {"type": "text", "text": f"User question: {prompt}\n\nAudio transcription:\n{transcript}"}
-        ]
+        # Build user content with text and images
+        user_content = []
 
-        if not is_audio:
-            content.extend([
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}
-                for img in frames
-            ])
+        # Add text content
+        text_content = f"User question: {prompt}"
+        if transcript and not transcript.startswith("[Audio"):
+            text_content += f"\n\nAudio transcription:\n{transcript}"
+        user_content.append({"type": "text", "text": text_content})
 
+        # Add image frames for video analysis
+        if not is_audio and frames:
+            for img in frames:
+                user_content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{img}"}
+                })
+
+        # Use simple string for system message (more compatible)
         return [
-            {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
-            {"role": "user", "content": content}
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content}
         ]

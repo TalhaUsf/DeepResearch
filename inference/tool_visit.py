@@ -20,14 +20,19 @@ WEBCONTENT_MAXLENGTH = int(os.getenv("WEBCONTENT_MAXLENGTH", 150000))
 JINA_API_KEYS = os.getenv("JINA_API_KEYS", "")
 
 
-@staticmethod
-def truncate_to_tokens(text: str, max_tokens: int = 95000) -> str:
+# Default max tokens adjusted for Llama-3.1-70B (64K context)
+# Leave room for system prompt and response
+DEFAULT_MAX_CONTENT_TOKENS = int(os.getenv("MAX_CONTENT_TOKENS", 45000))
+
+def truncate_to_tokens(text: str, max_tokens: int = None) -> str:
+    if max_tokens is None:
+        max_tokens = DEFAULT_MAX_CONTENT_TOKENS
     encoding = tiktoken.get_encoding("cl100k_base")
-    
+
     tokens = encoding.encode(text)
     if len(tokens) <= max_tokens:
         return text
-    
+
     truncated_tokens = tokens[:max_tokens]
     return encoding.decode(truncated_tokens)
 
@@ -97,12 +102,18 @@ class Visit(BaseTool):
         return response.strip()
         
     def call_server(self, msgs, max_retries=2):
-        api_key = os.environ.get("API_KEY")
+        api_key = os.environ.get("API_KEY", "EMPTY")
         url_llm = os.environ.get("API_BASE")
         model_name = os.environ.get("SUMMARY_MODEL_NAME", "")
+
+        if not url_llm:
+            print("[Visit] Warning: API_BASE not set, summarization may fail")
+            return ""
+
         client = OpenAI(
             api_key=api_key,
             base_url=url_llm,
+            timeout=120.0,
         )
         for attempt in range(max_retries):
             try:
@@ -194,7 +205,7 @@ class Visit(BaseTool):
         content = self.html_readpage_jina(url)
 
         if content and not content.startswith("[visit] Failed to read page.") and content != "[visit] Empty content." and not content.startswith("[document_parser]"):
-            content = truncate_to_tokens(content, max_tokens=95000)
+            content = truncate_to_tokens(content)  # Uses DEFAULT_MAX_CONTENT_TOKENS
             messages = [{"role":"user","content": EXTRACTOR_PROMPT.format(webpage_content=content, goal=goal)}]
             parse_retry_times = 0
             raw = summary_page_func(messages, max_retries=max_retries)
