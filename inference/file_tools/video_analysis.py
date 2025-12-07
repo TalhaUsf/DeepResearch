@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -14,6 +15,10 @@ from PIL import Image
 from openai import OpenAI
 from qwen_agent.log import logger
 from qwen_agent.tools.base import BaseTool, register_tool
+
+# Add parent directory to path to import Config
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from config import Config
 
 # Configuration constants
 MAX_FILE_SIZE = 500 * 1024 * 1024  # 500MB
@@ -83,12 +88,13 @@ class VideoAnalysis(BaseTool):
         logger.info("Video analysis tool initialized")
 
     def _init_config(self, cfg: Dict) -> Dict:
-        """Initialize configuration with sensible defaults"""
+        """Initialize configuration with sensible defaults using centralized Config"""
+        video_config = Config.get_video_config()
         return {
-            'api_key': os.getenv('DASHSCOPE_API_KEY', ''),
-            'api_base': cfg.get('api_base') or os.getenv('DASHSCOPE_API_BASE', ''),
-            'video_model': cfg.get('video_model') or os.getenv('VIDEO_MODEL_NAME', 'qwen-omni-turbo'),
-            'analysis_model': cfg.get('analysis_model') or os.getenv('VIDEO_ANALYSIS_MODEL_NAME', 'qwen-plus-latest'),
+            'api_key': cfg.get('api_key') or video_config['api_key'],
+            'api_base': cfg.get('api_base') or video_config['base_url'],
+            'video_model': cfg.get('video_model') or video_config['video_model'],
+            'analysis_model': cfg.get('analysis_model') or video_config['analysis_model'],
             'timeout': min(cfg.get('timeout', 30), 300),  # Cap at 300 seconds
             'max_frames': min(cfg.get('max_frames', 20), 50),  # Cap at 50 frames
             'max_file_size': MAX_FILE_SIZE

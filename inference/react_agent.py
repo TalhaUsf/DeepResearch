@@ -5,7 +5,7 @@ from typing import Dict, Iterator, List, Literal, Optional, Tuple, Union
 from qwen_agent.llm.schema import Message
 from qwen_agent.utils.utils import build_text_completion_prompt
 from openai import OpenAI, APIError, APIConnectionError, APITimeoutError
-from transformers import AutoTokenizer 
+from transformers import AutoTokenizer
 from datetime import datetime
 from qwen_agent.agents.fncall_agent import FnCallAgent
 from qwen_agent.llm import BaseChatModel
@@ -17,6 +17,7 @@ from prompt import *
 import time
 import asyncio
 
+from config import Config
 from tool_file import *
 from tool_scholar import *
 from tool_python import *
@@ -56,37 +57,44 @@ class MultiTurnReactAgent(FnCallAgent):
     def sanity_check_output(self, content):
         return "<think>" in content and "</think>" in content
     
-    def call_server(self, msgs, planning_port, max_tries=10):
-        
-        openai_api_key = "EMPTY"
-        openai_api_base = f"http://127.0.0.1:{planning_port}/v1"
+    def call_server(self, msgs, planning_port=None, max_tries=10):
+        """
+        Call the LLM server using the centralized Config settings.
+
+        Args:
+            msgs: The messages to send to the LLM
+            planning_port: Deprecated - kept for backward compatibility but ignored
+            max_tries: Maximum number of retry attempts
+        """
+        # Use centralized Config settings (ignores planning_port)
+        openai_api_key = Config.LLM_API_KEY
+        openai_api_base = Config.LLM_BASE_URL
 
         client = OpenAI(
             api_key=openai_api_key,
             base_url=openai_api_base,
-            timeout=600.0,
+            timeout=Config.LLM_TIMEOUT,
         )
 
-        base_sleep_time = 1 
+        base_sleep_time = 1
         for attempt in range(max_tries):
             try:
                 print(f"--- Attempting to call the service, try {attempt + 1}/{max_tries} ---")
                 chat_response = client.chat.completions.create(
-                    model=self.model,
+                    model=Config.LLM_MODEL,
                     messages=msgs,
                     stop=["\n<tool_response>", "<tool_response>"],
-                    temperature=self.llm_generate_cfg.get('temperature', 0.6),
-                    top_p=self.llm_generate_cfg.get('top_p', 0.95),
-                    logprobs=True,
-                    max_tokens=10000,
-                    presence_penalty=self.llm_generate_cfg.get('presence_penalty', 1.1)
+                    temperature=self.llm_generate_cfg.get('temperature', Config.LLM_TEMPERATURE),
+                    top_p=self.llm_generate_cfg.get('top_p', Config.LLM_TOP_P),
+                    max_tokens=Config.LLM_MAX_TOKENS,
+                    presence_penalty=self.llm_generate_cfg.get('presence_penalty', Config.LLM_PRESENCE_PENALTY)
                 )
                 content = chat_response.choices[0].message.content
 
                 # OpenRouter provides API calling. If you want to use OpenRouter, you need to uncomment line 89 - 90.
                 # reasoning_content = "<think>\n" + chat_response.choices[0].message.reasoning.strip() + "\n</think>"
-                # content = reasoning_content + content                
-                
+                # content = reasoning_content + content
+
                 if content and content.strip():
                     print("--- Service call successful, received a valid response ---")
                     return content.strip()
@@ -100,14 +108,14 @@ class MultiTurnReactAgent(FnCallAgent):
 
             if attempt < max_tries - 1:
                 sleep_time = base_sleep_time * (2 ** attempt) + random.uniform(0, 1)
-                sleep_time = min(sleep_time, 30) 
-                
+                sleep_time = min(sleep_time, 30)
+
                 print(f"Retrying in {sleep_time:.2f} seconds...")
                 time.sleep(sleep_time)
             else:
                 print("Error: All retry attempts have been exhausted. The call has failed.")
-        
-        return f"vllm server error!!!"
+
+        return f"LLM server error!!!"
 
     def count_tokens(self, messages):
         tokenizer = AutoTokenizer.from_pretrained(self.llm_local_path) 

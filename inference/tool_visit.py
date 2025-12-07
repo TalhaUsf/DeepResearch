@@ -6,13 +6,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Union
 import requests
 from qwen_agent.tools.base import BaseTool, register_tool
-from prompt import EXTRACTOR_PROMPT 
+from prompt import EXTRACTOR_PROMPT
 from openai import OpenAI
 import random
 from urllib.parse import urlparse, unquote
-import time 
+import time
 from transformers import AutoTokenizer
 import tiktoken
+
+from config import Config
 
 VISIT_SERVER_TIMEOUT = int(os.getenv("VISIT_SERVER_TIMEOUT", 200))
 WEBCONTENT_MAXLENGTH = int(os.getenv("WEBCONTENT_MAXLENGTH", 150000))
@@ -97,17 +99,20 @@ class Visit(BaseTool):
         return response.strip()
         
     def call_server(self, msgs, max_retries=2):
-        api_key = os.environ.get("API_KEY")
-        url_llm = os.environ.get("API_BASE")
-        model_name = os.environ.get("SUMMARY_MODEL_NAME", "")
+        """
+        Call the summary LLM server using Config settings.
+        Falls back to primary LLM if summary-specific settings not configured.
+        """
+        # Use Config settings for summary model
+        summary_config = Config.get_summary_config()
         client = OpenAI(
-            api_key=api_key,
-            base_url=url_llm,
+            api_key=summary_config["api_key"],
+            base_url=summary_config["base_url"],
         )
         for attempt in range(max_retries):
             try:
                 chat_response = client.chat.completions.create(
-                    model=model_name,
+                    model=summary_config["model"],
                     messages=msgs,
                     temperature=0.7
                 )
@@ -116,10 +121,10 @@ class Visit(BaseTool):
                     try:
                         json.loads(content)
                     except:
-                        # extract json from string 
+                        # extract json from string
                         left = content.find('{')
-                        right = content.rfind('}') 
-                        if left != -1 and right != -1 and left <= right: 
+                        right = content.rfind('}')
+                        if left != -1 and right != -1 and left <= right:
                             content = content[left:right+1]
                     return content
             except Exception as e:

@@ -7,6 +7,7 @@ from tqdm import tqdm
 import threading
 from datetime import datetime
 from react_agent import MultiTurnReactAgent
+from config import Config
 import time
 import math
 
@@ -152,16 +153,20 @@ if __name__ == "__main__":
     if not tasks_to_run_all:
         print("All rollouts have been completed and no execution is required.")
     else:
+        # Use custom LLM configuration from Config
+        # Falls back to command-line args if provided, otherwise uses Config defaults
         llm_cfg = {
-            'model': model,
+            'model': model if model else Config.LLM_MODEL,
+            'model_server': Config.LLM_BASE_URL,
+            'api_key': Config.LLM_API_KEY,
             'generate_cfg': {
                 'max_input_tokens': 320000,
                 'max_retries': 10,
-                'temperature': args.temperature,
-                'top_p': args.top_p,
-                'presence_penalty': args.presence_penalty
+                'temperature': args.temperature if args.temperature != 0.6 else Config.LLM_TEMPERATURE,
+                'top_p': args.top_p if args.top_p != 0.95 else Config.LLM_TOP_P,
+                'presence_penalty': args.presence_penalty if args.presence_penalty != 1.1 else Config.LLM_PRESENCE_PENALTY
             },
-            'model_type': 'qwen_dashscope'
+            'model_type': 'oai'  # Use OpenAI-compatible API
         }
 
         test_agent = MultiTurnReactAgent(
